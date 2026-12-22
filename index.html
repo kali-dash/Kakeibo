@@ -66,7 +66,6 @@ h2{font-size:16px;margin:20px 0 6px;border-bottom:2px solid var(--ink)}
 #quote{margin:0;padding:5px 12px;font-size:11px;line-height:1.3;text-align:center;color:var(--mute);border-top:1px solid var(--line);font-style:italic}
 nav{display:flex;gap:4px;border-top:1px solid var(--line);padding:6px 8px calc(6px + env(safe-area-inset-bottom,0px))}
 nav button{border:0;flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:6px 4px;font-size:12px}nav svg{width:20px;height:20px;flex-shrink:0}nav [aria-current]{color:var(--seal);font-weight:700}
-#msg{color:var(--seal);min-height:22px}
 .pie{width:180px;aspect-ratio:1;margin:12px auto;border-radius:50%;-webkit-mask:radial-gradient(transparent 52%,#000 53%);mask:radial-gradient(transparent 52%,#000 53%)}
 .key{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:8px}
 .cols{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:4px;margin-top:8px;text-align:center;font-size:11px}
@@ -82,7 +81,6 @@ nav button{border:0;flex:1;min-width:0;display:flex;flex-direction:column;align-
 </style></head><body>
 <main>
 <header><button id="prev" aria-label="Previous month">‹</button><h1 id="title"></h1><button id="next" aria-label="Next month">›</button></header>
-<p id="msg" role="status">Loading…</p>
 <div id="view"></div>
 </main>
 <div id="undo" hidden role="status" aria-live="polite"><span id="undo-msg"></span><button type="button" id="undo-btn">Undo</button></div>
@@ -158,7 +156,7 @@ noteCache=[t,...noteCache.filter(x=>x.toLowerCase()!==low)].slice(0,MAX_NOTES);
 try{localStorage.setItem(NOTE_KEY,JSON.stringify(noteCache))}catch(e){}
 }
 cur=new Date(cur.getFullYear(),cur.getMonth(),1);
-const say=t=>$('#msg').textContent=t;
+const say=(t,kind='err')=>{if(!t)hideToast();else toast(t,kind)};
 const begin=(y,m)=>new Date(y,m,cfg.start);
 const range=()=>tab==='Year'?[iso(begin(cur.getFullYear(),0)),iso(begin(cur.getFullYear()+1,0))]:[iso(begin(cur.getFullYear(),cur.getMonth())),iso(begin(cur.getFullYear(),cur.getMonth()+1))];
 const sum=(f)=>items.filter(f).reduce((a,e)=>a+Math.round(e.amt*100),0)/100;
@@ -633,11 +631,11 @@ showDailyQuote();
 loadNotes();
 fbCfg=readFbConfig();
 if(fbCfg){
-say('Connecting to Firebase…');
+say('Connecting to Firebase…','ok');
 const{db,user}=await initFirebase(fbCfg);
 if(!user){
 $('#title').textContent='Kakeibo';
-say('Sign in to sync with your partner.');
+say('Sign in to sync with your partner.','ok');
 $('#view').innerHTML=`<div class="f" style="margin-top:24px"><img src="favicon.svg" alt="Kakeibo" class="logo-lg"><button type="button" class="primary" data-act="signin">Sign in with Google</button><button type="button" data-act="fb-clear">Use local only / clear config</button></div>`;
 store=localStore();
 return;
@@ -648,7 +646,7 @@ if(!myName&&user.displayName){myName=user.displayName.split(' ')[0];try{localSto
 const saved=await store.config();
 if(saved)cfg={...cfg,...saved};
 store.watchConfig(c=>{cfg={...cfg,...c};if(tab!=='Add'&&tab!=='Setup')render()});
-say('Synced in real time.');
+say('Synced in real time.','ok');
 load();
 return;
 }
@@ -659,7 +657,7 @@ const uid=db&&user?await user.id():null;
 store=uid?await cloudStore(db,uid):localStore();
 const saved=await store.config();
 if(saved)cfg={...cfg,...saved};
-say(uid?'':'Saving on this device only.');
+say(uid?'':'Saving on this device only.','ok');
 load();
 }catch(e){say('Couldn’t load your data. Reload to try again.')}
 })();
