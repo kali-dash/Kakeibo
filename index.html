@@ -59,6 +59,9 @@ h2{font-size:16px;margin:20px 0 6px;border-bottom:2px solid var(--ink)}
 #undo[hidden]{display:none}
 #undo span{min-width:0;overflow-wrap:anywhere;font-size:14px}
 #undo button{width:auto;min-height:36px;padding:6px 14px;background:var(--bg);color:var(--ink);border:0;font-weight:700;flex-shrink:0}
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(102px + env(safe-area-inset-bottom,0px));z-index:21;width:calc(100% - 24px);max-width:496px;display:flex;align-items:center;gap:10px;padding:11px 16px;background:var(--ink);color:var(--bg);border-left:4px solid var(--good);border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,.22);font-size:14px;font-weight:500;cursor:pointer}
+#toast[hidden]{display:none}
+#toast.err{border-left-color:var(--seal)}
 #dock{position:fixed;left:0;right:0;bottom:0;z-index:10;background:var(--card)}
 #quote{margin:0;padding:5px 12px;font-size:11px;line-height:1.3;text-align:center;color:var(--mute);border-top:1px solid var(--line);font-style:italic}
 nav{display:flex;gap:4px;border-top:1px solid var(--line);padding:6px 8px calc(6px + env(safe-area-inset-bottom,0px))}
@@ -83,6 +86,7 @@ nav button{border:0;flex:1;min-width:0;display:flex;flex-direction:column;align-
 <div id="view"></div>
 </main>
 <div id="undo" hidden role="status" aria-live="polite"><span id="undo-msg"></span><button type="button" id="undo-btn">Undo</button></div>
+<div id="toast" hidden role="status" aria-live="polite"></div>
 <div id="dock"><p id="quote" aria-label="Daily saving quote"></p><nav id="nav"></nav></div>
 <script>
 // Firebase config is stored per-device in localStorage (never hardcoded in HTML).
@@ -129,7 +133,7 @@ const NON_PILLAR_GROUPS=new Set(['Income','Tax','Savings']);
 const PILLAR_FALLBACK={Fixed:'Needs',Variable:'Wants','Self investment':'Culture',Special:'Unexpected'};
 const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`),inr=n=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2}).format(n);
 const iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-let cfg={cats:G,budgets:{},pillars:{...DEFAULT_PILLARS},start:1},tab='Home',items=[],store,dl,fbAuth=null,fbUser=null,syncMode='local',myName='',edit=null,off=()=>{},lastDel=null,undoT=null,flt={q:'',g:'',c:'',min:'',max:''},noteCache=[],cur=new Date();
+let cfg={cats:G,budgets:{},pillars:{...DEFAULT_PILLARS},start:1},tab='Home',items=[],store,dl,fbAuth=null,fbUser=null,syncMode='local',myName='',edit=null,off=()=>{},lastDel=null,undoT=null,toastT=null,flt={q:'',g:'',c:'',by:'',min:'',max:''},noteCache=[],cur=new Date();
 const getPillar=(group,cat)=>{const m=cfg.pillars&&cfg.pillars[cat];if(PILLARS.includes(m))return m;if(PILLARS.includes(DEFAULT_PILLARS[cat]))return DEFAULT_PILLARS[cat];return PILLAR_FALLBACK[group]||'Wants'};
 const spendingGroups=()=>Object.keys(cfg.cats).filter(g=>!NON_PILLAR_GROUPS.has(g));
 function renderPillarsSection(title){
@@ -185,9 +189,11 @@ const q=flt.q.trim().toLowerCase(),min=flt.min===''?null:+flt.min,max=flt.max===
 return items.filter(e=>{
 if(flt.g&&e.group!==flt.g)return false;
 if(flt.c&&e.cat!==flt.c)return false;
+if(flt.by==='__none__'&&e.by)return false;
+if(flt.by&&flt.by!=='__none__'&&e.by!==flt.by)return false;
 if(min!==null&&e.amt<min)return false;
 if(max!==null&&e.amt>max)return false;
-if(q){const hay=`${e.cat} ${e.group} ${e.note||''} ${e.date} ${e.amt} ${inr(e.amt)}`.toLowerCase();if(!hay.includes(q))return false}
+if(q){const hay=`${e.cat} ${e.group} ${e.note||''} ${e.by||''} ${e.date} ${e.amt} ${inr(e.amt)}`.toLowerCase();if(!hay.includes(q))return false}
 return true;
 });
 }
@@ -207,7 +213,18 @@ out+=arr.map(e=>row(`${esc(e.cat)}<small>${esc(e.note||e.group)}${e.by?' · '+es
 }
 el.innerHTML=out;
 }
+function hideToast(){clearTimeout(toastT);$('#toast').hidden=true}
+function toast(text,kind='ok'){
+hideUndo();
+clearTimeout(toastT);
+const el=$('#toast');
+el.textContent=text;
+el.className=kind==='err'?'err':'';
+el.hidden=false;
+toastT=setTimeout(()=>{el.hidden=true},2800);
+}
 function showUndo(entry){
+hideToast();
 clearTimeout(undoT);
 $('#undo-msg').textContent=`Deleted ${entry.cat} (${inr(entry.amt)})`;
 $('#undo').hidden=false;
@@ -330,6 +347,17 @@ const stops=parts.map(([g,v,c])=>`${c} ${at}% ${at+=v/out*100}%`).join(',');
 h+=`<div class="pie" role="img" aria-label="Share of spending by group" style="background:conic-gradient(${stops})"></div>`+parts.map(([g,v,c])=>row(`<i class="key" style="background:${c}"></i>${esc(g)}`,Math.round(v/out*100)+'%')).join('');
 }else h+='<p>Add an expense to see the chart.</p>';
 h+=renderPillarsSection('Kakeibo 4 pillars');
+const memberNames=[...new Set(items.map(e=>e.by).filter(Boolean))];
+if(memberNames.length){
+const hasUnassigned=items.some(e=>!e.by&&e.group!=='Income');
+const mKeys=[...memberNames,...(hasUnassigned?['__none__']:[])];
+h+='<h2>Spending by member</h2>'+mKeys.map(k=>{
+const label=k==='__none__'?'Unspecified':k;
+const val=sum(e=>e.group!=='Income'&&(k==='__none__'?!e.by:e.by===k));
+const pct=out?val/out*100:0;
+return row(esc(label),`${inr(val)} (${Math.round(pct)}%)`)+`<div class="bar"><i style="width:${pct.toFixed(1)}%"></i></div>`;
+}).join('');
+}
 h+='<h2>Variable budgets</h2>'+(cfg.cats.Variable||[]).map(n=>{const s=sum(e=>e.group==='Variable'&&e.cat===n),b=cfg.budgets[n]||0;return row(esc(n),inr(s)+(b?' of '+inr(b):''))+(b?`<div class="bar${s>b?' over':''}"><i style="width:${Math.min(100,s/b*100)}%"></i></div>`:'')}).join('');
 const a=new Date(range()[0]+'T00:00');
 h+='<h2>Variable spend by week</h2>';
@@ -376,8 +404,12 @@ if(tab==='List'){
 const gOpts=Object.keys(cfg.cats).map(g=>`<option value="${esc(g)}"${flt.g===g?' selected':''}>${esc(g)}</option>`).join('');
 const catsPool=flt.g?(cfg.cats[flt.g]||[]):[...new Set(Object.values(cfg.cats).flat())];
 const cOpts=catsPool.map(c=>`<option value="${esc(c)}"${flt.c===c?' selected':''}>${esc(c)}</option>`).join('');
-const hasFlt=flt.q||flt.g||flt.c||flt.min!==''||flt.max!=='';
-h=`<div class="flt"><input id="f-q" type="search" placeholder="Search note, category, or amount…" value="${esc(flt.q)}"><div class="f2"><select id="f-g" aria-label="Filter by group"><option value="">All groups</option>${gOpts}</select><select id="f-c" aria-label="Filter by category"><option value="">All categories</option>${cOpts}</select></div><div class="f2"><input id="f-min" type="number" inputmode="decimal" min="0" placeholder="Min ₹" aria-label="Minimum amount" value="${esc(flt.min)}"><input id="f-max" type="number" inputmode="decimal" min="0" placeholder="Max ₹" aria-label="Maximum amount" value="${esc(flt.max)}"></div>${hasFlt?'<button type="button" data-act="clr-flt">Clear filters</button>':''}</div><div id="list-body"></div>`;
+const members=[...new Set(items.map(e=>e.by).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+const hasNoBy=items.some(e=>!e.by);
+const showBy=members.length>0||Boolean(flt.by);
+const byOpts=members.map(m=>`<option value="${esc(m)}"${flt.by===m?' selected':''}>${esc(m)}</option>`).join('')+(hasNoBy?`<option value="__none__"${flt.by==='__none__'?' selected':''}>Unspecified</option>`:'');
+const hasFlt=flt.q||flt.g||flt.c||flt.by||flt.min!==''||flt.max!=='';
+h=`<div class="flt"><input id="f-q" type="search" placeholder="Search note, category, or amount…" value="${esc(flt.q)}"><div class="f2"><select id="f-g" aria-label="Filter by group"><option value="">All groups</option>${gOpts}</select><select id="f-c" aria-label="Filter by category"><option value="">All categories</option>${cOpts}</select></div>${showBy?`<select id="f-by" aria-label="Filter by member"><option value="">All members</option>${byOpts}</select>`:''}<div class="f2"><input id="f-min" type="number" inputmode="decimal" min="0" placeholder="Min ₹" aria-label="Minimum amount" value="${esc(flt.min)}"><input id="f-max" type="number" inputmode="decimal" min="0" placeholder="Max ₹" aria-label="Maximum amount" value="${esc(flt.max)}"></div>${hasFlt?'<button type="button" data-act="clr-flt">Clear filters</button>':''}</div><div id="list-body"></div>`;
 }
 if(tab==='Setup'){
 const hid=(fbCfg&&fbCfg.householdId)||'shared-home';
@@ -405,7 +437,7 @@ stop();load();
 const data='\uFEFF'+['id,date,group,category,amount,note',...list.map(e=>[e.id,e.date,e.group,e.cat,e.amt,e.note].map(q).join(','))].join('\n');
 if(dl)await dl.save({filename:fname,data});
 else{const url=URL.createObjectURL(new Blob([data],{type:'text/csv;charset=utf-8'}));const l=document.createElement('a');l.href=url;l.download=fname;l.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
-say(`Exported ${list.length} entries.`);
+say('');toast(`Exported ${list.length} entries.`);
 }
 async function exportJson(){
 const list=await store.exportAll();
@@ -421,7 +453,7 @@ const fname=`kakeibo-backup-${iso(new Date())}.json`;
 const data=JSON.stringify(payload,null,2);
 if(dl)await dl.save({filename:fname,data});
 else{const url=URL.createObjectURL(new Blob([data],{type:'application/json;charset=utf-8'}));const l=document.createElement('a');l.href=url;l.download=fname;l.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
-say(`Backed up ${list.length} entries and settings.`);
+say('');toast(`Backed up ${list.length} entries and settings.`);
 }
 async function importJson(file){
 let parsed;
@@ -462,7 +494,7 @@ n++;
 }else skip++;
 }
 load();
-say(`Restored ${n} entries${skip?` (${skip} skipped)`:''} and settings.`);
+say('');toast(`Restored ${n} entries${skip?` (${skip} skipped)`:''} and settings.`);
 }
 function parse(t){const s=String(t||'').replace(/^\uFEFF/,'');const rows=[[]];let v='',inQ=false;for(let i=0;i<s.length;i++){const c=s[i];if(inQ){if(c==='"'){if(s[i+1]==='"'){v+='"';i++}else inQ=false}else v+=c}else if(c==='"')inQ=true;else if(c===','){rows.at(-1).push(v);v=''}else if(c==='\n'){rows.at(-1).push(v);v='';rows.push([])}else if(c!=='\r')v+=c}rows.at(-1).push(v);return rows}
 document.addEventListener('input',ev=>{
@@ -484,6 +516,7 @@ document.addEventListener('change',async ev=>{
 const id=ev.target.id;
 if(id==='f-g'){flt.g=ev.target.value;flt.c='';render();return}
 if(id==='f-c'){flt.c=ev.target.value;renderListBody();return}
+if(id==='f-by'){flt.by=ev.target.value;render();return}
 if(id==='json-file'&&ev.target.files[0]){
 try{await importJson(ev.target.files[0])}catch(e){say('JSON restore failed. Check the file format.')}
 finally{ev.target.value=''}
@@ -508,11 +541,12 @@ n++;
 }else skip++;
 }
 load();
-say(`Imported ${n} entries${skip?` (${skip} skipped)`:''}.`);
+say('');toast(`Imported ${n} entries${skip?` (${skip} skipped)`:''}.`);
 }catch(e){say(`Import stopped after ${n} entries. Check the CSV format.`)}
 finally{ev.target.value=''}
 });
 document.addEventListener('click',async ev=>{
+if(ev.target.closest('#toast')){hideToast();return}
 const t=ev.target.closest('button');
 if(!t||!store)return;
 const d=t.dataset;
@@ -528,7 +562,7 @@ inp.dispatchEvent(new Event('input',{bubbles:true}));
 return;
 }
 if(t.id==='undo-btn'){
-if(lastDel){const{id,entry}=lastDel;hideUndo();await store.put(id,entry);say('Restored.')}
+if(lastDel){const{id,entry}=lastDel;hideUndo();await store.put(id,entry);say('');toast('Restored.')}
 return;
 }
 if(t.id==='prev'||t.id==='next'){const s=t.id==='prev'?-1:1;cur=new Date(cur.getFullYear()+(tab==='Year'?s:0),cur.getMonth()+(tab==='Year'?0:s),1);load()}
@@ -544,7 +578,7 @@ showUndo(rest);
 say('');
 }
 }
-else if(d.act==='clr-flt'){flt={q:'',g:'',c:'',min:'',max:''};render()}
+else if(d.act==='clr-flt'){flt={q:'',g:'',c:'',by:'',min:'',max:''};render()}
 else if(d.act==='save'){
 const amt=evalAmt($('#amt').value),date=$('#date').value,[group,cat]=$('#cat').value.split('|'),note=$('#note').value.trim();
 if(!(amt>0)||!date)return say('Enter a valid amount above zero and a date.');
@@ -553,7 +587,7 @@ const payload={date,group,cat,amt,note};
 if(myName)payload.by=myName;
 await store.put(edit?edit.id:newId(),payload);
 rememberNote(note);
-edit=null;render();say('Saved.');
+edit=null;render();say('');toast('Saved.');
 }
 else if(d.act==='cfg'){
 const cats={},budgets={},pillars={...(cfg.pillars||DEFAULT_PILLARS)};
@@ -561,7 +595,7 @@ document.querySelectorAll('[data-g]').forEach(x=>cats[x.dataset.g]=[...new Set(x
 document.querySelectorAll('[data-b]').forEach(x=>{if(+x.value>0)budgets[x.dataset.b]=+x.value});
 document.querySelectorAll('[data-p]').forEach(x=>{if(PILLARS.includes(x.value))pillars[x.dataset.p]=x.value});
 const next={cats,budgets,pillars,start:Math.min(28,Math.max(1,parseInt($('#start').value)||1))};
-await store.config(next);cfg=next;load();say('Setup saved.');
+await store.config(next);cfg=next;load();say('');toast('Setup saved.');
 }
 else if(d.act==='fb-save'){
 const parsed=parseFbInput($('#fb-json').value);
@@ -577,7 +611,7 @@ location.reload();
 }
 else if(d.act==='fb-link'&&fbCfg){
 const url=location.origin+location.pathname+'#sync='+btoa(encodeURIComponent(JSON.stringify(fbCfg)));
-try{await navigator.clipboard.writeText(url);say('Partner link copied. Send it privately.')}
+try{await navigator.clipboard.writeText(url);say('');toast('Partner link copied. Send it privately.')}
 catch(e){prompt('Copy this private partner link:',url)}
 }
 else if(d.act==='signout'&&fbAuth){await fbAuth.signOut();location.reload()}
