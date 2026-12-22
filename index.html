@@ -4,7 +4,6 @@
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <meta name="claude:search" content="A mobile household budget tracker in the kakeibo style. Add income, savings and expenses, set category budgets, see weekly and yearly totals, and back up as CSV. Indigo ledger design.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com https://*.firebaseapp.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' blob: https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://*.googleapis.com https://www.gstatic.com https://apis.google.com https://accounts.google.com https://*.firebaseapp.com https://*.firebaseio.com wss://*.firebaseio.com; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self'">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="favicon.svg">
 <meta name="theme-color" content="#0f3b3a">
@@ -23,11 +22,7 @@ button,input,select,textarea{font:inherit;color:inherit;background:var(--card);b
 header button{width:48px;flex-shrink:0}
 button{cursor:pointer}
 .primary{background:var(--ink);color:var(--bg);font-weight:700}
-h1{font-size:18px;text-align:center;display:inline-flex;align-items:center;justify-content:center;gap:8px}
-#sync-dot{display:none;width:8px;height:8px;border-radius:50%;flex-shrink:0;background:var(--mute)}
-#sync-dot.synced{display:inline-block;background:var(--good)}
-#sync-dot.pending{display:inline-block;background:#d9921a}
-#sync-dot.offline{display:inline-block;background:var(--mute)}
+h1{font-size:18px;text-align:center}
 #title{font-family:'Bebas Neue',sans-serif;font-size:28px;font-weight:400;letter-spacing:.06em;line-height:1}
 #title .t-m{color:#d99200}
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]) #title .t-m{color:#facc15}:root:not([data-theme=light]) #title .t-y{color:#ff2626}}
@@ -85,7 +80,7 @@ nav button{border:0;flex:1;min-width:0;display:flex;flex-direction:column;align-
 .pillar-row select{width:140px;min-height:38px;padding:6px 8px;flex-shrink:0}
 </style></head><body>
 <main>
-<header><button id="prev" aria-label="Previous month">‹</button><h1 id="title"></h1><span id="sync-dot" role="status" aria-label="Sync status" title="Sync status"></span><button id="next" aria-label="Next month">›</button></header>
+<header><button id="prev" aria-label="Previous month">‹</button><h1 id="title"></h1><button id="next" aria-label="Next month">›</button></header>
 <div id="view"></div>
 </main>
 <div id="undo" hidden role="status" aria-live="polite"><span id="undo-msg"></span><button type="button" id="undo-btn">Undo</button></div>
@@ -136,23 +131,7 @@ const NON_PILLAR_GROUPS=new Set(['Income','Tax','Savings']);
 const PILLAR_FALLBACK={Fixed:'Needs',Variable:'Wants','Self investment':'Culture',Special:'Unexpected'};
 const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`),inr=n=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2}).format(n);
 const iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-let cfg={cats:G,budgets:{},pillars:{...DEFAULT_PILLARS},start:1},tab='Home',items=[],store,dl,fbAuth=null,fbUser=null,syncMode='local',myName='',edit=null,off=()=>{},offCfg=()=>{},loadedKey='',lastDel=null,undoT=null,toastT=null,flt={q:'',g:'',c:'',by:'',min:'',max:''},noteCache=[],cur=new Date();
-const CFG_CACHE_KEY='kakeibo_cfg_cache';
-function loadCfgCache(){try{const p=JSON.parse(localStorage.getItem(CFG_CACHE_KEY));if(p&&typeof p==='object'&&p.cats)cfg={...cfg,...p}}catch(e){}}
-function saveCfgCache(c){try{localStorage.setItem(CFG_CACHE_KEY,JSON.stringify(c))}catch(e){}}
-function setSyncDot(state){
-const el=$('#sync-dot');if(!el)return;
-if(syncMode!=='firebase'){el.className='';return}
-el.className=state;
-el.title=state==='synced'?'Synced in real time':state==='pending'?'Syncing changes…':'Offline (showing cached data)';
-el.setAttribute('aria-label',el.title);
-}
-function newHouseholdId(){
-const bytes=new Uint8Array(8);
-if(window.crypto&&crypto.getRandomValues)crypto.getRandomValues(bytes);
-else for(let i=0;i<8;i++)bytes[i]=Math.floor(Math.random()*256);
-return 'hh_'+Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
-}
+let cfg={cats:G,budgets:{},pillars:{...DEFAULT_PILLARS},start:1},tab='Home',items=[],store,dl,fbAuth=null,fbUser=null,syncMode='local',myName='',edit=null,off=()=>{},lastDel=null,undoT=null,toastT=null,flt={q:'',g:'',c:'',by:'',min:'',max:''},noteCache=[],cur=new Date();
 const getPillar=(group,cat)=>{const m=cfg.pillars&&cfg.pillars[cat];if(PILLARS.includes(m))return m;if(PILLARS.includes(DEFAULT_PILLARS[cat]))return DEFAULT_PILLARS[cat];return PILLAR_FALLBACK[group]||'Wants'};
 const spendingGroups=()=>Object.keys(cfg.cats).filter(g=>!NON_PILLAR_GROUPS.has(g));
 function renderPillarsSection(title){
@@ -178,14 +157,6 @@ try{localStorage.setItem(NOTE_KEY,JSON.stringify(noteCache))}catch(e){}
 }
 cur=new Date(cur.getFullYear(),cur.getMonth(),1);
 const say=(t,kind='err')=>{if(!t)hideToast();else toast(t,kind)};
-function fmtErr(e){
-const c=(e&&e.code)||'';
-if(c==='permission-denied')return'Permission denied. Check Firestore rules & members.';
-if(c==='auth/popup-blocked')return'Sign-in popup blocked. Allow popups and try again.';
-if(c==='auth/popup-closed-by-user')return'Sign-in cancelled.';
-if(c==='unavailable')return'Offline or Firestore unreachable.';
-return(e&&(e.code||e.message))||'That didn’t go through. Try again.';
-}
 const begin=(y,m)=>new Date(y,m,cfg.start);
 const range=()=>tab==='Year'?[iso(begin(cur.getFullYear(),0)),iso(begin(cur.getFullYear()+1,0))]:[iso(begin(cur.getFullYear(),cur.getMonth())),iso(begin(cur.getFullYear(),cur.getMonth()+1))];
 const sum=(f)=>items.filter(f).reduce((a,e)=>a+Math.round(e.amt*100),0)/100;
@@ -266,9 +237,7 @@ const save=()=>{try{localStorage.setItem('kakeibo',JSON.stringify(data))}catch(e
 const emit=()=>last&&last[2](Object.entries(data.entries).map(([id,e])=>({...e,id})).filter(e=>e.date>=last[0]&&e.date<last[1]));
 return{
 watch(a,b,cb){last=[a,b,cb];emit();return()=>{}},
-async getRange(a,b){return Object.entries(data.entries).map(([id,e])=>({...e,id})).filter(e=>e.date>=a&&e.date<b)},
 async put(id,e){data.entries[id]=e;save();emit()},
-async putMany(list){for(const[id,e]of list)data.entries[id]=e;save();emit()},
 async del(id){delete data.entries[id];save();emit()},
 async exportAll(){return Object.entries(data.entries).map(([id,e])=>({...e,id}))},
 async config(c){if(c){data.cfg=c;save()}return data.cfg}};
@@ -277,9 +246,7 @@ async function cloudStore(db,uid){
 const col=db.collection('data/users/'+uid),conf=col.doc('config');
 return{
 watch(a,b,cb){return col.where('date','>=',a).where('date','<',b).limit(1000).onSnapshot(s=>{cb(s.docs.map(d=>({...d.data(),id:d.id})),s.metadata.fromCache);if(s.docs.length===1000)say('Only 1,000 entries can be shown, so totals are incomplete.')},()=>say('Couldn’t load your entries. Reload to try again.'))},
-async getRange(a,b){const s=await col.where('date','>=',a).where('date','<',b).get();return s.docs.filter(d=>d.id!=='config').map(d=>({...d.data(),id:d.id}))},
 put:(id,e)=>col.doc(id).set(e),
-async putMany(list){for(const[id,e]of list)await col.doc(id).set(e)},
 del:id=>col.doc(id).delete(),
 async exportAll(){const s=await col.get();return s.docs.filter(d=>d.id!=='config').map(d=>({...d.data(),id:d.id}))},
 async config(c){if(c)return conf.set(c);const s=await conf.get();return s.exists?JSON.parse(JSON.stringify(s.data())):null}};
@@ -287,36 +254,20 @@ async config(c){if(c)return conf.set(c);const s=await conf.get();return s.exists
 function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>rej(new Error('Failed to load '+src));document.head.appendChild(s)})}
 function firebaseStore(db,hid){
 const base=db.collection('households').doc(hid),col=base.collection('entries'),conf=base.collection('meta').doc('config');
-const ts=()=>firebase.firestore.FieldValue.serverTimestamp();
 return{
-watch(a,b,cb){return col.where('date','>=',a).where('date','<',b).limit(1000).onSnapshot({includeMetadataChanges:true},s=>{
-const meta=s.metadata;
-setSyncDot(meta.hasPendingWrites?'pending':meta.fromCache?'offline':'synced');
-cb(s.docs.map(d=>({...d.data(),id:d.id})),meta.fromCache);
-if(s.docs.length===1000)say('Only 1,000 entries can be shown, so totals are incomplete.');
-},()=>{setSyncDot('offline');say('Sync error. Check your connection or Firestore rules.')})},
-async getRange(a,b){const s=await col.where('date','>=',a).where('date','<',b).get();return s.docs.map(d=>({...d.data(),id:d.id}))},
-put:(id,e)=>col.doc(id).set({...e,updatedAt:ts()}),
-async putMany(list){
-for(let i=0;i<list.length;i+=450){
-const batch=db.batch();
-for(const[id,e]of list.slice(i,i+450))batch.set(col.doc(id),{...e,updatedAt:ts()});
-await batch.commit();
-}
-},
+watch(a,b,cb){return col.where('date','>=',a).where('date','<',b).limit(1000).onSnapshot(s=>{cb(s.docs.map(d=>({...d.data(),id:d.id})),s.metadata.fromCache);if(s.docs.length===1000)say('Only 1,000 entries can be shown, so totals are incomplete.')},()=>say('Sync error. Check your connection or Firestore rules.'))},
+put:(id,e)=>col.doc(id).set({...e,updatedAt:Date.now()}),
 del:id=>col.doc(id).delete(),
 async exportAll(){const s=await col.get();return s.docs.map(d=>({...d.data(),id:d.id}))},
-async config(c){if(c)return conf.set({...c,updatedAt:ts()});const s=await conf.get();return s.exists?JSON.parse(JSON.stringify(s.data())):null},
+async config(c){if(c)return conf.set({...c,updatedAt:Date.now()});const s=await conf.get();return s.exists?JSON.parse(JSON.stringify(s.data())):null},
 watchConfig(cb){return conf.onSnapshot(s=>{if(s.exists)cb(JSON.parse(JSON.stringify(s.data())))},()=>{})}
 };
 }
 async function initFirebase(conf){
 const base='https://www.gstatic.com/firebasejs/10.14.1/';
 await loadScript(base+'firebase-app-compat.js');
-await Promise.all([
-loadScript(base+'firebase-auth-compat.js'),
-loadScript(base+'firebase-firestore-compat.js')
-]);
+await loadScript(base+'firebase-auth-compat.js');
+await loadScript(base+'firebase-firestore-compat.js');
 const{householdId,...fbOpts}=conf;
 const app=firebase.apps.length?firebase.app():firebase.initializeApp(fbOpts);
 const db=app.firestore(),auth=app.auth();
@@ -326,16 +277,7 @@ return new Promise(res=>{
 const unsub=auth.onAuthStateChanged(u=>{unsub();fbUser=u;res({db,auth,user:u})});
 });
 }
-function load(force=false){
-const [a,b]=range();
-const key=`${a}|${b}`;
-if(!force&&key===loadedKey){if(tab!=='Add'&&tab!=='Setup')render();return}
-off();
-loadedKey=key;
-items=[];
-off=store.watch(a,b,x=>{items=x.sort((a,b)=>b.date.localeCompare(a.date));if(tab!=='Add'&&tab!=='Setup')render()});
-render();
-}
+function load(){off();items=[];off=store.watch(...range(),x=>{items=x.sort((a,b)=>b.date.localeCompare(a.date));if(tab!=='Add'&&tab!=='Setup')render()});render()}
 const QUOTES=[
 'Do not save what is left after spending; spend what is left after saving. — W. Buffett',
 'Beware of little expenses; a small leak will sink a great ship. — B. Franklin',
@@ -468,14 +410,14 @@ const hasFlt=flt.q||flt.g||flt.c||flt.by||flt.min!==''||flt.max!=='';
 h=`<div class="flt"><input id="f-q" type="search" placeholder="Search note, category, or amount…" value="${esc(flt.q)}"><div class="f2"><select id="f-g" aria-label="Filter by group"><option value="">All groups</option>${gOpts}</select><select id="f-c" aria-label="Filter by category"><option value="">All categories</option>${cOpts}</select></div>${showBy?`<select id="f-by" aria-label="Filter by member"><option value="">All members</option>${byOpts}</select>`:''}<div class="f2"><input id="f-min" type="number" inputmode="decimal" min="0" placeholder="Min ₹" aria-label="Minimum amount" value="${esc(flt.min)}"><input id="f-max" type="number" inputmode="decimal" min="0" placeholder="Max ₹" aria-label="Maximum amount" value="${esc(flt.max)}"></div>${hasFlt?'<button type="button" data-act="clr-flt">Clear filters</button>':''}</div><div id="list-body"></div>`;
 }
 if(tab==='Setup'){
-const hid=(fbCfg&&fbCfg.householdId)||'';
+const hid=(fbCfg&&fbCfg.householdId)||'shared-home';
 const syncInfo=syncMode==='firebase'?`Synced · Household: ${esc(hid)}${fbUser&&fbUser.email?' ('+esc(fbUser.email)+')':''}`:'Local only (saved on this phone only)';
 const fbJson=fbCfg?esc(JSON.stringify({apiKey:fbCfg.apiKey,authDomain:fbCfg.authDomain||'',projectId:fbCfg.projectId,storageBucket:fbCfg.storageBucket||'',messagingSenderId:fbCfg.messagingSenderId||'',appId:fbCfg.appId||''},null,2)):'';
 const pillarRows=spendingGroups().flatMap(g=>(cfg.cats[g]||[]).map(c=>({g,c}))).map(({g,c})=>{
 const curP=getPillar(g,c);
 return `<div class="pillar-row"><span>${esc(c)}<small style="display:block;color:var(--mute)">${esc(g)}</small></span><select data-p="${esc(c)}" aria-label="Pillar for ${esc(c)}">${PILLARS.map(p=>`<option value="${p}"${curP===p?' selected':''}>${p}</option>`).join('')}</select></div>`;
 }).join('');
-h=`<div class="f"><label>Your name (shown on shared entries)<input id="my-name" maxlength="30" placeholder="e.g. Kalidash" value="${esc(myName)}"></label><h2>Cloud Sync (Firebase)</h2><p style="font-size:13px;color:var(--mute)">${syncInfo}</p><label>Household ID<input id="fb-hid" maxlength="40" placeholder="Leave blank for random secure ID" value="${esc(hid)}"></label><label>Firebase config (JSON or JS snippet)<textarea id="fb-json" rows="5" placeholder='{"apiKey":"...","authDomain":"...","projectId":"..."}'>${fbJson}</textarea></label><div class="f2"><button type="button" data-act="fb-save">Save & connect</button>${fbCfg?'<button type="button" data-act="fb-link">Copy partner link</button>':''}</div>${fbCfg?'<button type="button" data-act="fb-clear">Disconnect & stay local</button>':''}${fbUser?'<button type="button" data-act="signout">Sign out</button>':''}<h2>Ledger Setup</h2><label>Month starts on day<input id="start" type="number" min="1" max="28" value="${cfg.start}"></label><h2>Categories, one per line</h2>${Object.entries(cfg.cats).map(([g,c])=>`<label>${esc(g)}<textarea data-g="${esc(g)}" rows="${c.length+1}">${esc(c.join('\n'))}</textarea></label>`).join('')}<h2>Kakeibo 4-pillar mapping</h2><p style="font-size:13px;color:var(--mute)">Tag each spending category as Needs, Wants, Culture, or Unexpected.</p><div>${pillarRows}</div><h2>Monthly budgets (₹)</h2>${(cfg.cats.Variable||[]).map(n=>`<label>${esc(n)}<input type="number" min="0" data-b="${esc(n)}" value="${esc(cfg.budgets[n]||'')}"></label>`).join('')}<button class="primary" data-act="cfg">Save setup</button><h2>Full Backup & Restore (JSON)</h2><p style="font-size:13px;color:var(--mute)">Saves all entries, categories, budgets, pillars, notes, and settings.</p><button type="button" data-act="json-export">Export full JSON backup</button><label>Restore from JSON backup<input id="json-file" type="file" accept=".json,application/json"></label><h2>Export & Import (CSV)</h2><div class="f2"><button type="button" data-act="csv-month">Export month</button><button type="button" data-act="csv">Export year</button></div><label>Import CSV<input id="file" type="file" accept=".csv,text/csv"></label></div>`;
+h=`<div class="f"><label>Your name (shown on shared entries)<input id="my-name" maxlength="30" placeholder="e.g. Kalidash" value="${esc(myName)}"></label><h2>Cloud Sync (Firebase)</h2><p style="font-size:13px;color:var(--mute)">${syncInfo}</p><label>Household ID<input id="fb-hid" maxlength="40" placeholder="shared-home" value="${esc(hid)}"></label><label>Firebase config (JSON or JS snippet)<textarea id="fb-json" rows="5" placeholder='{"apiKey":"...","authDomain":"...","projectId":"..."}'>${fbJson}</textarea></label><div class="f2"><button type="button" data-act="fb-save">Save & connect</button>${fbCfg?'<button type="button" data-act="fb-link">Copy partner link</button>':''}</div>${fbCfg?'<button type="button" data-act="fb-clear">Disconnect & stay local</button>':''}${fbUser?'<button type="button" data-act="signout">Sign out</button>':''}<h2>Ledger Setup</h2><label>Month starts on day<input id="start" type="number" min="1" max="28" value="${cfg.start}"></label><h2>Categories, one per line</h2>${Object.entries(cfg.cats).map(([g,c])=>`<label>${esc(g)}<textarea data-g="${esc(g)}" rows="${c.length+1}">${esc(c.join('\n'))}</textarea></label>`).join('')}<h2>Kakeibo 4-pillar mapping</h2><p style="font-size:13px;color:var(--mute)">Tag each spending category as Needs, Wants, Culture, or Unexpected.</p><div>${pillarRows}</div><h2>Monthly budgets (₹)</h2>${(cfg.cats.Variable||[]).map(n=>`<label>${esc(n)}<input type="number" min="0" data-b="${esc(n)}" value="${esc(cfg.budgets[n]||'')}"></label>`).join('')}<button class="primary" data-act="cfg">Save setup</button><h2>Full Backup & Restore (JSON)</h2><p style="font-size:13px;color:var(--mute)">Saves all entries, categories, budgets, pillars, notes, and settings.</p><button type="button" data-act="json-export">Export full JSON backup</button><label>Restore from JSON backup<input id="json-file" type="file" accept=".json,application/json"></label><h2>Export & Import (CSV)</h2><div class="f2"><button type="button" data-act="csv-month">Export month</button><button type="button" data-act="csv">Export year</button></div><label>Import CSV<input id="file" type="file" accept=".csv,text/csv"></label></div>`;
 }
 $('#view').innerHTML=h;
 if(tab==='List')renderListBody();
@@ -487,7 +429,9 @@ const isMonth=scope==='month';
 const a=isMonth?iso(begin(cur.getFullYear(),cur.getMonth())):iso(begin(cur.getFullYear(),0));
 const b=isMonth?iso(begin(cur.getFullYear(),cur.getMonth()+1)):iso(begin(cur.getFullYear()+1,0));
 const fname=isMonth?`kakeibo-${cur.getFullYear()}-${String(cur.getMonth()+1).padStart(2,'0')}.csv`:`kakeibo-${cur.getFullYear()}.csv`;
-const list=await store.getRange(a,b);
+let stop,done=false;
+const list=await new Promise(r=>{stop=store.watch(a,b,(x,cached)=>{if(!done&&!cached){done=true;r(x)}})});
+stop();load();
 const data='\uFEFF'+['id,date,group,category,amount,note',...list.map(e=>[e.id,e.date,e.group,e.cat,e.amt,e.note].map(q).join(','))].join('\n');
 if(dl)await dl.save({filename:fname,data});
 else{const url=URL.createObjectURL(new Blob([data],{type:'text/csv;charset=utf-8'}));const l=document.createElement('a');l.href=url;l.download=fname;l.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
@@ -521,7 +465,6 @@ pillars:parsed.cfg.pillars&&typeof parsed.cfg.pillars==='object'?parsed.cfg.pill
 start:Math.min(28,Math.max(1,parseInt(parsed.cfg.start)||cfg.start||1))
 };
 await store.config(nextCfg);
-saveCfgCache(nextCfg);
 cfg=nextCfg;
 }
 if(Array.isArray(parsed.notes)){
@@ -532,8 +475,7 @@ if(typeof parsed.myName==='string'&&parsed.myName.trim()){
 myName=parsed.myName.trim().slice(0,30);
 try{localStorage.setItem(NAME_KEY,myName)}catch(e){}
 }
-const batch=[];
-let skip=0;
+let n=0,skip=0;
 for(const raw of parsed.entries){
 if(!raw||typeof raw!=='object'){skip++;continue}
 const date=String(raw.date||'').trim();
@@ -545,13 +487,12 @@ if(/^\d{4}-\d\d-\d\d$/.test(date)&&group&&cat&&isFinite(amt)&&amt>0){
 const safeId=/^\w+$/.test(String(raw.id||''))?String(raw.id):newId();
 const entry={date,group,cat,amt,note};
 if(typeof raw.by==='string'&&raw.by.trim())entry.by=raw.by.trim().slice(0,30);
-if(syncMode==='firebase'&&fbUser)entry.uid=fbUser.uid;
-batch.push([safeId,entry]);
+await store.put(safeId,entry);
+n++;
 }else skip++;
 }
-if(batch.length)await store.putMany(batch);
-load(true);
-say('');toast(`Restored ${batch.length} entries${skip?` (${skip} skipped)`:''} and settings.`);
+load();
+say('');toast(`Restored ${n} entries${skip?` (${skip} skipped)`:''} and settings.`);
 }
 function parse(t){const s=String(t||'').replace(/^\uFEFF/,'');const rows=[[]];let v='',inQ=false;for(let i=0;i<s.length;i++){const c=s[i];if(inQ){if(c==='"'){if(s[i+1]==='"'){v+='"';i++}else inQ=false}else v+=c}else if(c==='"')inQ=true;else if(c===','){rows.at(-1).push(v);v=''}else if(c==='\n'){rows.at(-1).push(v);v='';rows.push([])}else if(c!=='\r')v+=c}rows.at(-1).push(v);return rows}
 document.addEventListener('input',ev=>{
@@ -586,22 +527,18 @@ const rows=parse(await ev.target.files[0].text());
 const head=(rows[0]||[]).map(x=>x.trim().toLowerCase());
 const hasId=head[0]==='id';
 const body=rows.slice(head.includes('date')?1:0);
-const batch=[];
 for(const raw of body){
 if(!raw.some(x=>x&&x.trim()))continue;
 const cols=raw.map(x=>x.replace(/^'(?=[=+\-@])/,'').trim());
 const idVal=hasId?cols[0]:newId(),date=hasId?cols[1]:cols[0],group=hasId?cols[2]:cols[1],cat=hasId?cols[3]:cols[2],amt=+(hasId?cols[4]:cols[3]),note=(hasId?cols[5]:cols[4])||'';
 const safeId=/^\w+$/.test(idVal)?idVal:newId();
 if(/^\d{4}-\d\d-\d\d$/.test(date)&&group&&cat&&amt>0){
-const entry={date,group,cat,amt:Math.round(amt*100)/100,note};
-if(syncMode==='firebase'&&fbUser)entry.uid=fbUser.uid;
-batch.push([safeId,entry]);
+await store.put(safeId,{date,group,cat,amt:Math.round(amt*100)/100,note});
 rememberNote(note);
 n++;
 }else skip++;
 }
-if(batch.length)await store.putMany(batch);
-load(true);
+load();
 say('');toast(`Imported ${n} entries${skip?` (${skip} skipped)`:''}.`);
 }catch(e){say(`Import stopped after ${n} entries. Check the CSV format.`)}
 finally{ev.target.value=''}
@@ -623,12 +560,7 @@ inp.dispatchEvent(new Event('input',{bubbles:true}));
 return;
 }
 if(t.id==='undo-btn'){
-if(lastDel){
-const{id,entry}=lastDel;hideUndo();
-const restore=store.put(id,entry);
-say('');toast('Restored.');
-restore.catch(()=>say('Couldn’t restore entry. Check your connection.'));
-}
+if(lastDel){const{id,entry}=lastDel;hideUndo();await store.put(id,entry);say('');toast('Restored.')}
 return;
 }
 if(t.id==='prev'||t.id==='next'){const s=t.id==='prev'?-1:1;cur=new Date(cur.getFullYear()+(tab==='Year'?s:0),cur.getMonth()+(tab==='Year'?0:s),1);load()}
@@ -648,15 +580,12 @@ else if(d.act==='clr-flt'){flt={q:'',g:'',c:'',by:'',min:'',max:''};render()}
 else if(d.act==='save'){
 const amt=evalAmt($('#amt').value),date=$('#date').value,[group,cat]=$('#cat').value.split('|'),note=$('#note').value.trim();
 if(!(amt>0)||!date)return say('Enter a valid amount above zero and a date.');
+t.disabled=true;
 const payload={date,group,cat,amt,note};
 if(myName)payload.by=myName;
-if(syncMode==='firebase'&&fbUser)payload.uid=edit&&edit.uid?edit.uid:fbUser.uid;
-const entryId=edit?edit.id:newId();
+await store.put(edit?edit.id:newId(),payload);
 rememberNote(note);
-edit=null;
-const write=store.put(entryId,payload);
-render();say('');toast('Saved.');
-write.catch(e=>{console.error(e);say(fmtErr(e))});
+edit=null;render();say('');toast('Saved.');
 }
 else if(d.act==='cfg'){
 const cats={},budgets={},pillars={...(cfg.pillars||DEFAULT_PILLARS)};
@@ -664,22 +593,17 @@ document.querySelectorAll('[data-g]').forEach(x=>cats[x.dataset.g]=[...new Set(x
 document.querySelectorAll('[data-b]').forEach(x=>{if(+x.value>0)budgets[x.dataset.b]=+x.value});
 document.querySelectorAll('[data-p]').forEach(x=>{if(PILLARS.includes(x.value))pillars[x.dataset.p]=x.value});
 const next={cats,budgets,pillars,start:Math.min(28,Math.max(1,parseInt($('#start').value)||1))};
-cfg=next;saveCfgCache(next);
-const write=store.config(next);
-load(true);say('');toast('Setup saved.');
-write.catch(e=>{console.error(e);say(fmtErr(e))});
+await store.config(next);cfg=next;load();say('');toast('Setup saved.');
 }
 else if(d.act==='fb-save'){
 const parsed=parseFbInput($('#fb-json').value);
 if(!parsed)return say('Paste a valid Firebase config containing apiKey and projectId.');
-parsed.householdId=($('#fb-hid').value.trim().replace(/[^a-zA-Z0-9_-]/g,''))||newHouseholdId();
+parsed.householdId=($('#fb-hid').value.trim().replace(/[^a-zA-Z0-9_-]/g,''))||'shared-home';
 localStorage.setItem(FB_KEY,JSON.stringify(parsed));
 location.reload();
 }
 else if(d.act==='fb-clear'){
-off();offCfg();
 localStorage.removeItem(FB_KEY);
-localStorage.removeItem(CFG_CACHE_KEY);
 if(fbAuth){try{await fbAuth.signOut()}catch(e){}}
 location.reload();
 }
@@ -698,14 +622,13 @@ location.reload();
 else if(d.act==='json-export')await exportJson();
 else if(d.act==='csv-month')await exportCsv('month');
 else if(d.act==='csv')await exportCsv('year');
-}catch(e){t.disabled=false;console.error(e);say(fmtErr(e))}
+}catch(e){t.disabled=false;say('That didn’t go through. Try again.')}
 });
 (async()=>{
 try{
 if('serviceWorker' in navigator&&location.protocol!=='file:'){navigator.serviceWorker.register('sw.js').catch(()=>{})}
 showDailyQuote();
 loadNotes();
-loadCfgCache();
 fbCfg=readFbConfig();
 if(fbCfg){
 say('Connecting to Firebase…','ok');
@@ -718,12 +641,13 @@ store=localStore();
 return;
 }
 syncMode='firebase';
-setSyncDot('pending');
-store=firebaseStore(db,fbCfg.householdId||newHouseholdId());
+store=firebaseStore(db,fbCfg.householdId||'shared-home');
 if(!myName&&user.displayName){myName=user.displayName.split(' ')[0];try{localStorage.setItem(NAME_KEY,myName)}catch(e){}}
-offCfg=store.watchConfig(c=>{cfg={...cfg,...c};saveCfgCache(cfg);if(tab!=='Add'&&tab!=='Setup')render()});
+const saved=await store.config();
+if(saved)cfg={...cfg,...saved};
+store.watchConfig(c=>{cfg={...cfg,...c};if(tab!=='Add'&&tab!=='Setup')render()});
 say('Synced in real time.','ok');
-load(true);
+load();
 return;
 }
 const use=n=>window.claude?window.claude.use(n):null;
