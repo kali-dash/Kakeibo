@@ -1,0 +1,19 @@
+{
+  "name": "Kakeibo",
+  "short_name": "Kakeibo",
+  "description": "Mindful household budget tracker in the Japanese Kakeibo style.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f7f4ec",
+  "theme_color": "#0f3b3a",
+  "icons": [
+    {
+      "src": "favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

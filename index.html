@@ -4,6 +4,11 @@
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <meta name="claude:search" content="A mobile household budget tracker in the kakeibo style. Add income, savings and expenses, set category budgets, see weekly and yearly totals, and back up as CSV. Indigo ledger design.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="favicon.svg">
+<meta name="theme-color" content="#0f3b3a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Manrope:wght@400;700;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap');
 :root{--bg:#f7f4ec;--card:#fffdf8;--ink:#1f2421;--mute:#646862;--line:#dfd9cc;--seal:#b8352a;--good:#1e6f50;--rad:4px;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);scroll-padding-block-start:64px;scroll-padding-block-end:calc(88px + env(safe-area-inset-bottom,0px));color-scheme:light}
@@ -63,6 +68,14 @@ nav button{border:0;flex:1;min-width:0;display:flex;flex-direction:column;align-
 .key{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:8px}
 .cols{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:4px;margin-top:8px;text-align:center;font-size:11px}
 .cols div div{height:140px;display:flex;align-items:flex-end;gap:1px}.cols i{flex:1;background:var(--good)}.cols i+i{background:var(--seal)}
+.cols-rate div div{height:90px;align-items:flex-end;justify-content:center}.cols-rate i{background:#168a96;width:100%}
+.ops{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;margin-top:6px}
+.ops button{min-height:38px;padding:6px 0;font-weight:700;font-size:16px}
+.mom-up{color:var(--good);font-size:12px}.mom-down{color:var(--seal);font-size:12px}
+.sub-h{font-size:13px;font-weight:700;color:var(--mute);margin:12px 0 2px;text-transform:uppercase;letter-spacing:.04em}
+.pillar-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)}
+.pillar-row span{min-width:0;overflow-wrap:anywhere;font-size:14px}
+.pillar-row select{width:140px;min-height:38px;padding:6px 8px;flex-shrink:0}
 </style></head><body>
 <main>
 <header><button id="prev" aria-label="Previous month">‹</button><h1 id="title"></h1><button id="next" aria-label="Next month">›</button></header>
@@ -104,9 +117,33 @@ return out.apiKey&&out.projectId?out:null;
 }
 let fbCfg=null;
 const G={Income:['Salary','Agriculture','Side Hustle'],Tax:['Income tax'],Savings:['SIP','Stock Investment','Gold','Gold ETF'],'Self investment':['Books'],Fixed:['Rent','Mobile Recharge','WiFi'],Variable:['Grocery/Food','Dining out','Online Purchase','Clothing','Non-Veg (GYM)','Transportation','Education','Home Expenses','Spendings while going home','Electricity/Gas'],Special:['Home town Vacation']};
+const PILLARS=['Needs','Wants','Culture','Unexpected'];
+const PILLAR_COLORS={Needs:'#1e7a55',Wants:'#d9921a',Culture:'#2f6fd0',Unexpected:'#c23a2b'};
+const DEFAULT_PILLARS={
+Rent:'Needs','Mobile Recharge':'Needs',WiFi:'Needs','Grocery/Food':'Needs',Transportation:'Needs','Electricity/Gas':'Needs','Home Expenses':'Needs',
+'Dining out':'Wants','Online Purchase':'Wants',Clothing:'Wants','Non-Veg (GYM)':'Wants','Home town Vacation':'Wants',
+Books:'Culture',Education:'Culture',
+'Spendings while going home':'Unexpected'
+};
+const NON_PILLAR_GROUPS=new Set(['Income','Tax','Savings']);
+const PILLAR_FALLBACK={Fixed:'Needs',Variable:'Wants','Self investment':'Culture',Special:'Unexpected'};
 const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`),inr=n=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2}).format(n);
 const iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-let cfg={cats:G,budgets:{},start:1},tab='Home',items=[],store,dl,fbAuth=null,fbUser=null,syncMode='local',myName='',edit=null,off=()=>{},lastDel=null,undoT=null,flt={q:'',g:'',c:'',min:'',max:''},noteCache=[],cur=new Date();
+let cfg={cats:G,budgets:{},pillars:{...DEFAULT_PILLARS},start:1},tab='Home',items=[],store,dl,fbAuth=null,fbUser=null,syncMode='local',myName='',edit=null,off=()=>{},lastDel=null,undoT=null,flt={q:'',g:'',c:'',min:'',max:''},noteCache=[],cur=new Date();
+const getPillar=(group,cat)=>{const m=cfg.pillars&&cfg.pillars[cat];if(PILLARS.includes(m))return m;if(PILLARS.includes(DEFAULT_PILLARS[cat]))return DEFAULT_PILLARS[cat];return PILLAR_FALLBACK[group]||'Wants'};
+const spendingGroups=()=>Object.keys(cfg.cats).filter(g=>!NON_PILLAR_GROUPS.has(g));
+function renderPillarsSection(title){
+const spendItems=items.filter(e=>!NON_PILLAR_GROUPS.has(e.group));
+const tot=spendItems.reduce((a,e)=>a+Math.round(e.amt*100),0)/100;
+let html=`<h2>${esc(title)}</h2>`;
+if(!tot)return html+'<p>Add a spending entry to see the 4-pillar breakdown.</p>';
+html+=PILLARS.map(p=>{
+const val=spendItems.filter(e=>getPillar(e.group,e.cat)===p).reduce((a,e)=>a+Math.round(e.amt*100),0)/100;
+const pct=tot?val/tot*100:0;
+return row(`<i class="key" style="background:${PILLAR_COLORS[p]}"></i>${esc(p)}`,`${inr(val)} (${Math.round(pct)}%)`)+`<div class="bar"><i style="width:${pct.toFixed(1)}%;background:${PILLAR_COLORS[p]}"></i></div>`;
+}).join('');
+return html;
+}
 const NOTE_KEY='kakeibo_notes',NAME_KEY='kakeibo_me',MAX_NOTES=25;
 function loadNotes(){try{const a=JSON.parse(localStorage.getItem(NOTE_KEY));if(Array.isArray(a))noteCache=a.filter(x=>typeof x==='string'&&x.trim()).slice(0,MAX_NOTES);myName=localStorage.getItem(NAME_KEY)||''}catch(e){}}
 function rememberNote(n){
@@ -187,6 +224,7 @@ return{
 watch(a,b,cb){last=[a,b,cb];emit();return()=>{}},
 async put(id,e){data.entries[id]=e;save();emit()},
 async del(id){delete data.entries[id];save();emit()},
+async exportAll(){return Object.entries(data.entries).map(([id,e])=>({...e,id}))},
 async config(c){if(c){data.cfg=c;save()}return data.cfg}};
 }
 async function cloudStore(db,uid){
@@ -195,6 +233,7 @@ return{
 watch(a,b,cb){return col.where('date','>=',a).where('date','<',b).limit(1000).onSnapshot(s=>{cb(s.docs.map(d=>({...d.data(),id:d.id})),s.metadata.fromCache);if(s.docs.length===1000)say('Only 1,000 entries can be shown, so totals are incomplete.')},()=>say('Couldn’t load your entries. Reload to try again.'))},
 put:(id,e)=>col.doc(id).set(e),
 del:id=>col.doc(id).delete(),
+async exportAll(){const s=await col.get();return s.docs.filter(d=>d.id!=='config').map(d=>({...d.data(),id:d.id}))},
 async config(c){if(c)return conf.set(c);const s=await conf.get();return s.exists?JSON.parse(JSON.stringify(s.data())):null}};
 }
 function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>rej(new Error('Failed to load '+src));document.head.appendChild(s)})}
@@ -204,6 +243,7 @@ return{
 watch(a,b,cb){return col.where('date','>=',a).where('date','<',b).limit(1000).onSnapshot(s=>{cb(s.docs.map(d=>({...d.data(),id:d.id})),s.metadata.fromCache);if(s.docs.length===1000)say('Only 1,000 entries can be shown, so totals are incomplete.')},()=>say('Sync error. Check your connection or Firestore rules.'))},
 put:(id,e)=>col.doc(id).set({...e,updatedAt:Date.now()}),
 del:id=>col.doc(id).delete(),
+async exportAll(){const s=await col.get();return s.docs.map(d=>({...d.data(),id:d.id}))},
 async config(c){if(c)return conf.set({...c,updatedAt:Date.now()});const s=await conf.get();return s.exists?JSON.parse(JSON.stringify(s.data())):null},
 watchConfig(cb){return conf.onSnapshot(s=>{if(s.exists)cb(JSON.parse(JSON.stringify(s.data())))},()=>{})}
 };
@@ -289,21 +329,48 @@ let at=0;
 const stops=parts.map(([g,v,c])=>`${c} ${at}% ${at+=v/out*100}%`).join(',');
 h+=`<div class="pie" role="img" aria-label="Share of spending by group" style="background:conic-gradient(${stops})"></div>`+parts.map(([g,v,c])=>row(`<i class="key" style="background:${c}"></i>${esc(g)}`,Math.round(v/out*100)+'%')).join('');
 }else h+='<p>Add an expense to see the chart.</p>';
+h+=renderPillarsSection('Kakeibo 4 pillars');
 h+='<h2>Variable budgets</h2>'+(cfg.cats.Variable||[]).map(n=>{const s=sum(e=>e.group==='Variable'&&e.cat===n),b=cfg.budgets[n]||0;return row(esc(n),inr(s)+(b?' of '+inr(b):''))+(b?`<div class="bar${s>b?' over':''}"><i style="width:${Math.min(100,s/b*100)}%"></i></div>`:'')}).join('');
 const a=new Date(range()[0]+'T00:00');
 h+='<h2>Variable spend by week</h2>';
 for(let i=0;i<5;i++){const x=iso(new Date(a.getFullYear(),a.getMonth(),a.getDate()+i*7)),y=i<4?iso(new Date(a.getFullYear(),a.getMonth(),a.getDate()+i*7+7)):range()[1];if(x<range()[1]){const v=sum(e=>e.group==='Variable'&&e.date>=x&&e.date<y),all=sum(e=>e.group==='Variable');h+=row('Week '+(i+1),inr(v))+`<div class="bar"><i style="width:${all?v/all*100:0}%"></i></div>`}}
 }else{
-const months=Array.from({length:12},(_,m)=>{const x=iso(begin(cur.getFullYear(),m)),y=iso(begin(cur.getFullYear(),m+1)),f=e=>e.date>=x&&e.date<y;return[sum(e=>f(e)&&e.group==='Income'),sum(e=>f(e)&&e.group!=='Income')]});
-const top=Math.max(1,...months.flat());
-h+=`<h2>Income and spending</h2><div class="row"><span><i class="key" style="background:var(--good)"></i>Income</span><span><i class="key" style="background:var(--seal)"></i>Spending</span></div><div class="cols">${months.map(([a,b],m)=>`<div><div title="${inr(a)} in, ${inr(b)} out"><i style="height:${a/top*100}%"></i><i style="height:${b/top*100}%"></i></div>${'JFMAMJJASOND'[m]}</div>`).join('')}</div>`;
-h+='<h2>By month</h2>';
-for(let m=0;m<12;m++){const x=iso(begin(cur.getFullYear(),m)),y=iso(begin(cur.getFullYear(),m+1)),f=e=>e.date>=x&&e.date<y;h+=row(new Date(2000,m).toLocaleString('en-IN',{month:'long'}),inr(sum(e=>f(e)&&e.group==='Income')-sum(e=>f(e)&&e.group!=='Income')))}
+const months=Array.from({length:12},(_,m)=>{const x=iso(begin(cur.getFullYear(),m)),y=iso(begin(cur.getFullYear(),m+1)),f=e=>e.date>=x&&e.date<y;const mInc=sum(e=>f(e)&&e.group==='Income'),mOut=sum(e=>f(e)&&e.group!=='Income'),mSav=sum(e=>f(e)&&e.group==='Savings');return{inc:mInc,out:mOut,sav:mSav,net:mInc-mOut,rate:mInc>0?mSav/mInc*100:0}});
+const top=Math.max(1,...months.flatMap(m=>[m.inc,m.out]));
+const yrSav=sum(e=>e.group==='Savings'),yrRate=inc>0?yrSav/inc*100:0;
+const topRate=Math.max(10,...months.map(m=>m.rate));
+h+=`<h2>Income and spending</h2><div class="row"><span><i class="key" style="background:var(--good)"></i>Income</span><span><i class="key" style="background:var(--seal)"></i>Spending</span></div><div class="cols">${months.map((m,i)=>`<div><div title="${inr(m.inc)} in, ${inr(m.out)} out"><i style="height:${m.inc/top*100}%"></i><i style="height:${m.out/top*100}%"></i></div>${'JFMAMJJASOND'[i]}</div>`).join('')}</div>`;
+h+=`<h2>Savings rate trend</h2><div class="row"><span>Total saved (${cur.getFullYear()})</span><span><strong>${inr(yrSav)}</strong> (${yrRate.toFixed(1)}%)</span></div><div class="cols cols-rate">${months.map((m,i)=>`<div><div title="${inr(m.sav)} saved · ${m.rate.toFixed(1)}% of income"><i style="height:${Math.min(100,m.rate/topRate*100)}%"></i></div>${'JFMAMJJASOND'[i]}</div>`).join('')}</div>`;
+h+=renderPillarsSection('Kakeibo 4 pillars (year)');
+h+='<h2>By month (MoM)</h2>';
+for(let m=0;m<12;m++){
+const curM=months[m],prevM=m>0?months[m-1]:null;
+let mom='';
+if(prevM&&(prevM.inc||prevM.out||curM.inc||curM.out)){
+const diff=curM.net-prevM.net;
+if(diff!==0)mom=`<small class="${diff>0?'mom-up':'mom-down'}">${diff>0?'+':''}${inr(diff)} vs prev</small>`;
+}
+const rateTag=curM.inc>0?`<small>${curM.rate.toFixed(1)}% saved</small>`:'';
+h+=row(`${new Date(2000,m).toLocaleString('en-IN',{month:'long'})}${rateTag}`,`<span>${inr(curM.net)}${mom}</span>`);
+}
+h+='<h2>Annual category breakdown</h2>';
+const allGroups=Object.keys(cfg.cats);
+let hasAnyCat=false;
+for(const g of allGroups){
+const gTot=sum(e=>e.group===g);
+if(!gTot)continue;
+hasAnyCat=true;
+const catNames=[...new Set([...(cfg.cats[g]||[]),...items.filter(e=>e.group===g).map(e=>e.cat)])];
+const rows=catNames.map(c=>[c,sum(e=>e.group===g&&e.cat===c)]).filter(r=>r[1]>0).sort((a,b)=>b[1]-a[1]);
+h+=`<div class="sub-h">${esc(g)} · ${inr(gTot)}</div>`;
+h+=rows.map(([c,v])=>{const pct=gTot?v/gTot*100:0;return row(esc(c),`${inr(v)} (${Math.round(pct)}%)`)+`<div class="bar"><i style="width:${pct.toFixed(1)}%"></i></div>`}).join('');
+}
+if(!hasAnyCat)h+='<p>No entries recorded for this year yet.</p>';
 }}
 if(tab==='Add'){
 const e=edit||{date:iso(new Date()),group:'Variable',cat:'Grocery/Food',amt:'',note:''};
 const noteOpts=noteCache.map(n=>`<option value="${esc(n)}">`).join('');
-h=`<div class="f"><label>Amount (₹)<input id="amt" type="text" inputmode="text" autocomplete="off" placeholder="e.g. 120+45" value="${esc(e.amt)}"><small id="amt-eval"></small></label><label>Category<select id="cat">${opts(e.group+'|'+e.cat)}</select></label><label>Date<input id="date" type="date" value="${esc(e.date)}"></label><label>Note<input id="note" list="note-list" maxlength="120" value="${esc(e.note)}"><datalist id="note-list">${noteOpts}</datalist></label><button class="primary" data-act="save">${edit?'Save changes':'Add entry'}</button></div>`;
+h=`<div class="f"><label>Amount (₹)<input id="amt" type="text" inputmode="decimal" autocomplete="off" placeholder="e.g. 120+45" value="${esc(e.amt)}"><div class="ops" aria-label="Quick math operators">${['+','-','×','÷','(',')'].map(op=>`<button type="button" data-op="${op}">${op}</button>`).join('')}</div><small id="amt-eval"></small></label><label>Category<select id="cat">${opts(e.group+'|'+e.cat)}</select></label><label>Date<input id="date" type="date" value="${esc(e.date)}"></label><label>Note<input id="note" list="note-list" maxlength="120" value="${esc(e.note)}"><datalist id="note-list">${noteOpts}</datalist></label><button class="primary" data-act="save">${edit?'Save changes':'Add entry'}</button></div>`;
 }
 if(tab==='List'){
 const gOpts=Object.keys(cfg.cats).map(g=>`<option value="${esc(g)}"${flt.g===g?' selected':''}>${esc(g)}</option>`).join('');
@@ -316,7 +383,11 @@ if(tab==='Setup'){
 const hid=(fbCfg&&fbCfg.householdId)||'shared-home';
 const syncInfo=syncMode==='firebase'?`Synced · Household: ${esc(hid)}${fbUser&&fbUser.email?' ('+esc(fbUser.email)+')':''}`:'Local only (saved on this phone only)';
 const fbJson=fbCfg?esc(JSON.stringify({apiKey:fbCfg.apiKey,authDomain:fbCfg.authDomain||'',projectId:fbCfg.projectId,storageBucket:fbCfg.storageBucket||'',messagingSenderId:fbCfg.messagingSenderId||'',appId:fbCfg.appId||''},null,2)):'';
-h=`<div class="f"><label>Your name (shown on shared entries)<input id="my-name" maxlength="30" placeholder="e.g. Kalidash" value="${esc(myName)}"></label><h2>Cloud Sync (Firebase)</h2><p style="font-size:13px;color:var(--mute)">${syncInfo}</p><label>Household ID<input id="fb-hid" maxlength="40" placeholder="shared-home" value="${esc(hid)}"></label><label>Firebase config (JSON or JS snippet)<textarea id="fb-json" rows="5" placeholder='{"apiKey":"...","authDomain":"...","projectId":"..."}'>${fbJson}</textarea></label><div class="f2"><button type="button" data-act="fb-save">Save & connect</button>${fbCfg?'<button type="button" data-act="fb-link">Copy partner link</button>':''}</div>${fbCfg?'<button type="button" data-act="fb-clear">Disconnect & stay local</button>':''}${fbUser?'<button type="button" data-act="signout">Sign out</button>':''}<h2>Ledger Setup</h2><label>Month starts on day<input id="start" type="number" min="1" max="28" value="${cfg.start}"></label><h2>Categories, one per line</h2>${Object.entries(cfg.cats).map(([g,c])=>`<label>${esc(g)}<textarea data-g="${esc(g)}" rows="${c.length+1}">${esc(c.join('\n'))}</textarea></label>`).join('')}<h2>Monthly budgets (₹)</h2>${(cfg.cats.Variable||[]).map(n=>`<label>${esc(n)}<input type="number" min="0" data-b="${esc(n)}" value="${esc(cfg.budgets[n]||'')}"></label>`).join('')}<button class="primary" data-act="cfg">Save setup</button><h2>Export & Import (CSV)</h2><div class="f2"><button type="button" data-act="csv-month">Export month</button><button type="button" data-act="csv">Export year</button></div><label>Import CSV<input id="file" type="file" accept=".csv,text/csv"></label></div>`;
+const pillarRows=spendingGroups().flatMap(g=>(cfg.cats[g]||[]).map(c=>({g,c}))).map(({g,c})=>{
+const curP=getPillar(g,c);
+return `<div class="pillar-row"><span>${esc(c)}<small style="display:block;color:var(--mute)">${esc(g)}</small></span><select data-p="${esc(c)}" aria-label="Pillar for ${esc(c)}">${PILLARS.map(p=>`<option value="${p}"${curP===p?' selected':''}>${p}</option>`).join('')}</select></div>`;
+}).join('');
+h=`<div class="f"><label>Your name (shown on shared entries)<input id="my-name" maxlength="30" placeholder="e.g. Kalidash" value="${esc(myName)}"></label><h2>Cloud Sync (Firebase)</h2><p style="font-size:13px;color:var(--mute)">${syncInfo}</p><label>Household ID<input id="fb-hid" maxlength="40" placeholder="shared-home" value="${esc(hid)}"></label><label>Firebase config (JSON or JS snippet)<textarea id="fb-json" rows="5" placeholder='{"apiKey":"...","authDomain":"...","projectId":"..."}'>${fbJson}</textarea></label><div class="f2"><button type="button" data-act="fb-save">Save & connect</button>${fbCfg?'<button type="button" data-act="fb-link">Copy partner link</button>':''}</div>${fbCfg?'<button type="button" data-act="fb-clear">Disconnect & stay local</button>':''}${fbUser?'<button type="button" data-act="signout">Sign out</button>':''}<h2>Ledger Setup</h2><label>Month starts on day<input id="start" type="number" min="1" max="28" value="${cfg.start}"></label><h2>Categories, one per line</h2>${Object.entries(cfg.cats).map(([g,c])=>`<label>${esc(g)}<textarea data-g="${esc(g)}" rows="${c.length+1}">${esc(c.join('\n'))}</textarea></label>`).join('')}<h2>Kakeibo 4-pillar mapping</h2><p style="font-size:13px;color:var(--mute)">Tag each spending category as Needs, Wants, Culture, or Unexpected.</p><div>${pillarRows}</div><h2>Monthly budgets (₹)</h2>${(cfg.cats.Variable||[]).map(n=>`<label>${esc(n)}<input type="number" min="0" data-b="${esc(n)}" value="${esc(cfg.budgets[n]||'')}"></label>`).join('')}<button class="primary" data-act="cfg">Save setup</button><h2>Full Backup & Restore (JSON)</h2><p style="font-size:13px;color:var(--mute)">Saves all entries, categories, budgets, pillars, notes, and settings.</p><button type="button" data-act="json-export">Export full JSON backup</button><label>Restore from JSON backup<input id="json-file" type="file" accept=".json,application/json"></label><h2>Export & Import (CSV)</h2><div class="f2"><button type="button" data-act="csv-month">Export month</button><button type="button" data-act="csv">Export year</button></div><label>Import CSV<input id="file" type="file" accept=".csv,text/csv"></label></div>`;
 }
 $('#view').innerHTML=h;
 if(tab==='List')renderListBody();
@@ -335,6 +406,63 @@ const data='\uFEFF'+['id,date,group,category,amount,note',...list.map(e=>[e.id,e
 if(dl)await dl.save({filename:fname,data});
 else{const url=URL.createObjectURL(new Blob([data],{type:'text/csv;charset=utf-8'}));const l=document.createElement('a');l.href=url;l.download=fname;l.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 say(`Exported ${list.length} entries.`);
+}
+async function exportJson(){
+const list=await store.exportAll();
+const payload={
+version:1,
+exportedAt:new Date().toISOString(),
+cfg,
+notes:noteCache,
+myName,
+entries:list
+};
+const fname=`kakeibo-backup-${iso(new Date())}.json`;
+const data=JSON.stringify(payload,null,2);
+if(dl)await dl.save({filename:fname,data});
+else{const url=URL.createObjectURL(new Blob([data],{type:'application/json;charset=utf-8'}));const l=document.createElement('a');l.href=url;l.download=fname;l.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+say(`Backed up ${list.length} entries and settings.`);
+}
+async function importJson(file){
+let parsed;
+try{parsed=JSON.parse(await file.text())}catch(e){return say('Invalid JSON file. Check your backup.')}
+if(!parsed||typeof parsed!=='object'||!Array.isArray(parsed.entries))return say('Invalid backup format: missing entries array.');
+if(parsed.cfg&&typeof parsed.cfg==='object'){
+const nextCfg={
+cats:parsed.cfg.cats&&typeof parsed.cfg.cats==='object'?parsed.cfg.cats:cfg.cats,
+budgets:parsed.cfg.budgets&&typeof parsed.cfg.budgets==='object'?parsed.cfg.budgets:cfg.budgets,
+pillars:parsed.cfg.pillars&&typeof parsed.cfg.pillars==='object'?parsed.cfg.pillars:cfg.pillars,
+start:Math.min(28,Math.max(1,parseInt(parsed.cfg.start)||cfg.start||1))
+};
+await store.config(nextCfg);
+cfg=nextCfg;
+}
+if(Array.isArray(parsed.notes)){
+noteCache=parsed.notes.filter(x=>typeof x==='string'&&x.trim()).slice(0,MAX_NOTES);
+try{localStorage.setItem(NOTE_KEY,JSON.stringify(noteCache))}catch(e){}
+}
+if(typeof parsed.myName==='string'&&parsed.myName.trim()){
+myName=parsed.myName.trim().slice(0,30);
+try{localStorage.setItem(NAME_KEY,myName)}catch(e){}
+}
+let n=0,skip=0;
+for(const raw of parsed.entries){
+if(!raw||typeof raw!=='object'){skip++;continue}
+const date=String(raw.date||'').trim();
+const group=String(raw.group||'').trim();
+const cat=String(raw.cat||'').trim();
+const amt=Math.round(Number(raw.amt)*100)/100;
+const note=String(raw.note||'').slice(0,120);
+if(/^\d{4}-\d\d-\d\d$/.test(date)&&group&&cat&&isFinite(amt)&&amt>0){
+const safeId=/^\w+$/.test(String(raw.id||''))?String(raw.id):newId();
+const entry={date,group,cat,amt,note};
+if(typeof raw.by==='string'&&raw.by.trim())entry.by=raw.by.trim().slice(0,30);
+await store.put(safeId,entry);
+n++;
+}else skip++;
+}
+load();
+say(`Restored ${n} entries${skip?` (${skip} skipped)`:''} and settings.`);
 }
 function parse(t){const s=String(t||'').replace(/^\uFEFF/,'');const rows=[[]];let v='',inQ=false;for(let i=0;i<s.length;i++){const c=s[i];if(inQ){if(c==='"'){if(s[i+1]==='"'){v+='"';i++}else inQ=false}else v+=c}else if(c==='"')inQ=true;else if(c===','){rows.at(-1).push(v);v=''}else if(c==='\n'){rows.at(-1).push(v);v='';rows.push([])}else if(c!=='\r')v+=c}rows.at(-1).push(v);return rows}
 document.addEventListener('input',ev=>{
@@ -356,6 +484,11 @@ document.addEventListener('change',async ev=>{
 const id=ev.target.id;
 if(id==='f-g'){flt.g=ev.target.value;flt.c='';render();return}
 if(id==='f-c'){flt.c=ev.target.value;renderListBody();return}
+if(id==='json-file'&&ev.target.files[0]){
+try{await importJson(ev.target.files[0])}catch(e){say('JSON restore failed. Check the file format.')}
+finally{ev.target.value=''}
+return;
+}
 if(id!=='file'||!ev.target.files[0])return;
 let n=0,skip=0;
 try{
@@ -384,6 +517,16 @@ const t=ev.target.closest('button');
 if(!t||!store)return;
 const d=t.dataset;
 try{
+if(d.op){
+const inp=$('#amt');if(!inp)return;
+const start=inp.selectionStart??inp.value.length,end=inp.selectionEnd??inp.value.length;
+inp.value=inp.value.slice(0,start)+d.op+inp.value.slice(end);
+const pos=start+d.op.length;
+inp.focus();
+try{inp.setSelectionRange(pos,pos)}catch(e){}
+inp.dispatchEvent(new Event('input',{bubbles:true}));
+return;
+}
 if(t.id==='undo-btn'){
 if(lastDel){const{id,entry}=lastDel;hideUndo();await store.put(id,entry);say('Restored.')}
 return;
@@ -413,10 +556,11 @@ rememberNote(note);
 edit=null;render();say('Saved.');
 }
 else if(d.act==='cfg'){
-const cats={},budgets={};
+const cats={},budgets={},pillars={...(cfg.pillars||DEFAULT_PILLARS)};
 document.querySelectorAll('[data-g]').forEach(x=>cats[x.dataset.g]=[...new Set(x.value.split('\n').map(s=>s.replace(/\|/g,'/').trim()).filter(Boolean))]);
 document.querySelectorAll('[data-b]').forEach(x=>{if(+x.value>0)budgets[x.dataset.b]=+x.value});
-const next={cats,budgets,start:Math.min(28,Math.max(1,parseInt($('#start').value)||1))};
+document.querySelectorAll('[data-p]').forEach(x=>{if(PILLARS.includes(x.value))pillars[x.dataset.p]=x.value});
+const next={cats,budgets,pillars,start:Math.min(28,Math.max(1,parseInt($('#start').value)||1))};
 await store.config(next);cfg=next;load();say('Setup saved.');
 }
 else if(d.act==='fb-save'){
@@ -443,12 +587,14 @@ const provider=new firebase.auth.GoogleAuthProvider();
 await fbAuth.signInWithPopup(provider);
 location.reload();
 }
+else if(d.act==='json-export')await exportJson();
 else if(d.act==='csv-month')await exportCsv('month');
 else if(d.act==='csv')await exportCsv('year');
 }catch(e){t.disabled=false;say('That didn’t go through. Try again.')}
 });
 (async()=>{
 try{
+if('serviceWorker' in navigator&&location.protocol!=='file:'){navigator.serviceWorker.register('sw.js').catch(()=>{})}
 showDailyQuote();
 loadNotes();
 fbCfg=readFbConfig();
