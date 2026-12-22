@@ -4,7 +4,7 @@
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <meta name="claude:search" content="A mobile household budget tracker in the kakeibo style. Add income, savings and expenses, set category budgets, see weekly and yearly totals, and back up as CSV. Indigo ledger design.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https://*.googleusercontent.com; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://*.googleapis.com https://www.gstatic.com wss://*.firebaseio.com; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com https://*.firebaseapp.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' blob: https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://*.googleapis.com https://www.gstatic.com https://apis.google.com https://accounts.google.com https://*.firebaseapp.com https://*.firebaseio.com wss://*.firebaseio.com; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self'">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="favicon.svg">
 <meta name="theme-color" content="#0f3b3a">
@@ -178,6 +178,14 @@ try{localStorage.setItem(NOTE_KEY,JSON.stringify(noteCache))}catch(e){}
 }
 cur=new Date(cur.getFullYear(),cur.getMonth(),1);
 const say=(t,kind='err')=>{if(!t)hideToast();else toast(t,kind)};
+function fmtErr(e){
+const c=(e&&e.code)||'';
+if(c==='permission-denied')return'Permission denied. Check Firestore rules & members.';
+if(c==='auth/popup-blocked')return'Sign-in popup blocked. Allow popups and try again.';
+if(c==='auth/popup-closed-by-user')return'Sign-in cancelled.';
+if(c==='unavailable')return'Offline or Firestore unreachable.';
+return(e&&(e.code||e.message))||'That didn’t go through. Try again.';
+}
 const begin=(y,m)=>new Date(y,m,cfg.start);
 const range=()=>tab==='Year'?[iso(begin(cur.getFullYear(),0)),iso(begin(cur.getFullYear()+1,0))]:[iso(begin(cur.getFullYear(),cur.getMonth())),iso(begin(cur.getFullYear(),cur.getMonth()+1))];
 const sum=(f)=>items.filter(f).reduce((a,e)=>a+Math.round(e.amt*100),0)/100;
@@ -276,7 +284,7 @@ del:id=>col.doc(id).delete(),
 async exportAll(){const s=await col.get();return s.docs.filter(d=>d.id!=='config').map(d=>({...d.data(),id:d.id}))},
 async config(c){if(c)return conf.set(c);const s=await conf.get();return s.exists?JSON.parse(JSON.stringify(s.data())):null}};
 }
-function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.crossOrigin='anonymous';s.onload=res;s.onerror=()=>rej(new Error('Failed to load '+src));document.head.appendChild(s)})}
+function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>rej(new Error('Failed to load '+src));document.head.appendChild(s)})}
 function firebaseStore(db,hid){
 const base=db.collection('households').doc(hid),col=base.collection('entries'),conf=base.collection('meta').doc('config');
 const ts=()=>firebase.firestore.FieldValue.serverTimestamp();
@@ -648,7 +656,7 @@ rememberNote(note);
 edit=null;
 const write=store.put(entryId,payload);
 render();say('');toast('Saved.');
-write.catch(()=>say('Couldn’t save entry. Check your connection or rules.'));
+write.catch(e=>{console.error(e);say(fmtErr(e))});
 }
 else if(d.act==='cfg'){
 const cats={},budgets={},pillars={...(cfg.pillars||DEFAULT_PILLARS)};
@@ -659,7 +667,7 @@ const next={cats,budgets,pillars,start:Math.min(28,Math.max(1,parseInt($('#start
 cfg=next;saveCfgCache(next);
 const write=store.config(next);
 load(true);say('');toast('Setup saved.');
-write.catch(()=>say('Couldn’t save setup. Check your connection or rules.'));
+write.catch(e=>{console.error(e);say(fmtErr(e))});
 }
 else if(d.act==='fb-save'){
 const parsed=parseFbInput($('#fb-json').value);
@@ -690,7 +698,7 @@ location.reload();
 else if(d.act==='json-export')await exportJson();
 else if(d.act==='csv-month')await exportCsv('month');
 else if(d.act==='csv')await exportCsv('year');
-}catch(e){t.disabled=false;say('That didn’t go through. Try again.')}
+}catch(e){t.disabled=false;console.error(e);say(fmtErr(e))}
 });
 (async()=>{
 try{
